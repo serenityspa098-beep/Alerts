@@ -11,6 +11,7 @@ const {
   PermissionFlagsBits,
   EmbedBuilder,
   MessageFlags,
+  GatewayIntentBits,
 } = require('discord.js');
 
 const CONFIG_FILE = path.join(__dirname, 'config.json');
@@ -76,8 +77,24 @@ function newId() {
 
 function mayAnnounce(member, config) {
   if (!member) return false;
-  if (member.permissions.has(PermissionFlagsBits.ManageGuild)) return true;
-  return Boolean(config.announcerRoleId && member.roles.cache.has(config.announcerRoleId));
+  // member.permissions can be a PermissionsBitField, a string bitfield, or undefined
+  // (depending on whether the guild/member is cached).
+  try {
+    if (member.permissions && typeof member.permissions.has === 'function') {
+      if (member.permissions.has(PermissionFlagsBits.ManageGuild)) return true;
+    } else if (member.permissions != null) {
+      const bits = BigInt(member.permissions);
+      if ((bits & PermissionFlagsBits.ManageGuild) === PermissionFlagsBits.ManageGuild) return true;
+    }
+  } catch {
+    // fall through to role check
+  }
+  const roles = member.roles && member.roles.cache ? member.roles.cache : (member.roles || new Map());
+  const hasRole =
+    typeof roles.has === 'function'
+      ? roles.has(config.announcerRoleId)
+      : Array.isArray(roles) && roles.includes(config.announcerRoleId);
+  return Boolean(config.announcerRoleId && hasRole);
 }
 
 // "30" -> 30, "30m" -> 30, "2h" -> 120, "1h30m" -> 90
@@ -489,8 +506,7 @@ async function handleCalloff(interaction) {
       if (!groups.has(entry.id)) groups.set(entry.id, entry);
     }
     const lines = [...groups.values()].map(
-      (entry) =>
-        `\`${entry.id}\` — ${entry.title} (starts <t:${Math.floor(entry.startTs / 1000)}:R>)`,
+      (entry) => `\`${entry.id}\` — ${entry.title} (starts <t:${Math.floor(entry.startTs / 1000)}:R>)`,
     );
     return interaction.editReply(
       `Scheduled pings:\n${lines.join('\n')}\n\nUse \`/calloff id:\` to cancel one.`,
@@ -521,7 +537,7 @@ if (!token) {
   process.exit(1);
 }
 
-const client = new Client({ intents: [] });
+const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
 client.on('interactionCreate', async (interaction) => {
   if (!interaction.isChatInputCommand()) return;
